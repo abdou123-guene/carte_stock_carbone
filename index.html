@@ -29,7 +29,7 @@
 <body>
 <div id="map"></div>
 <div id="switch" class="panel">
-  <h1>Stock de carbone (sol + litière)</h1>
+  <h1>Baziège · Stock de carbone (sol + litière)</h1>
   <button data-y="2019" class="on">2019</button><button data-y="2022">2022</button>
   <div id="status">Chargement des données…</div>
 </div>
@@ -38,6 +38,8 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
 const FIELD = "stock_polygone_tc";                       // champ utilisé pour la symbologie
+const COMMUNE = "31048";                                 // code INSEE de Baziège
+const BREAKS = [1, 5, 20, 100];                          // seuils (tC par polygone), adaptés à Baziège
 const COLORS = ["#ffffd4", "#fed98e", "#fe9929", "#d95f0e", "#993404"];
 const NA = "#d9d9d9";
 const YEARS = ["2019", "2022"];
@@ -63,17 +65,18 @@ async function load(y) {
     else p[FIELD] = null;
     f.properties = p;
   }
+  const keep = gj.features.filter(f => String(f.properties.insee) === COMMUNE);
+  if (keep.length) gj.features = keep;
   return gj;
 }
 
-// 4 seuils = quintiles sur 2019 + 2022 réunis
-function quintiles(datasets) {
-  const v = [];
-  datasets.forEach(gj => gj.features.forEach(f => { const x = f.properties[FIELD]; if (Number.isFinite(x)) v.push(x); }));
-  v.sort((a, b) => a - b);
-  const r = x => Math.round(x * 100) / 100;
-  const br = [0.2, 0.4, 0.6, 0.8].map(q => r(v[Math.floor(q * (v.length - 1))]));
-  return [...new Set(br)];
+function bbox(feats) {
+  let a = [1e9, 1e9, -1e9, -1e9];
+  const w = c => typeof c[0] === "number"
+    ? (a = [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[0]), Math.max(a[3], c[1])])
+    : c.forEach(w);
+  feats.forEach(f => f.geometry && w(f.geometry.coordinates));
+  return a;
 }
 
 function colorExpr(br) {
@@ -89,7 +92,7 @@ function legend(br) {
   const el = document.getElementById("legend");
   el.innerHTML = "<b>Stock par polygone (tC)</b>" +
     labels.map((l, i) => `<div><i style="background:${COLORS[i]}"></i>${l}</div>`).join("") +
-    `<div><i style="background:${NA}"></i>NA</div><small>5 classes (quintiles 2019 + 2022)</small>`;
+    `<div><i style="background:${NA}"></i>NA</div><small>5 classes adaptées à Baziège</small>`;
   el.style.display = "block";
 }
 
@@ -107,20 +110,23 @@ function popup(e) {
 }
 
 Promise.all([Promise.all(YEARS.map(load)), new Promise(r => map.on("load", r))]).then(([data]) => {
-  const br = quintiles(data);
+  const br = BREAKS;
   const fill = colorExpr(br);
   YEARS.forEach((y, i) => {
     map.addSource("s" + y, { type: "geojson", data: data[i], maxzoom: 13, tolerance: 1, buffer: 32 });
     const vis = y === "2019" ? "visible" : "none";
     map.addLayer({ id: "f" + y, type: "fill", source: "s" + y, layout: { visibility: vis },
       paint: { "fill-color": fill, "fill-opacity": 0.8 } });
-    map.addLayer({ id: "l" + y, type: "line", source: "s" + y, minzoom: 13, layout: { visibility: vis },
-      paint: { "line-color": "#00000055", "line-width": 0.4 } });
+    map.addLayer({ id: "l" + y, type: "line", source: "s" + y, layout: { visibility: vis },
+      paint: { "line-color": "#1d3557", "line-opacity": 0.85,
+               "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.3, 14, 0.7, 17, 1.2] } });
     map.on("mouseenter", "f" + y, () => map.getCanvas().style.cursor = "pointer");
     map.on("mouseleave", "f" + y, () => map.getCanvas().style.cursor = "");
     map.on("click", "f" + y, popup);
   });
   legend(br);
+  const b = bbox(data[0].features);
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration: 0 });
   status.textContent = "";
 }).catch(err => { status.textContent = "Erreur de chargement des données"; console.error(err); });
 
