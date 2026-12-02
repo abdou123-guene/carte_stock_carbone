@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock de carbone 2019 / 2022</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,sans-serif}
+  #map{position:absolute;inset:0}
+  .panel{position:absolute;z-index:2;background:#fff;border-radius:8px;box-shadow:0 2px 8px #0003;padding:10px 12px;font-size:13px}
+  #switch{top:12px;left:12px}
+  #switch h1{font-size:14px;margin:0 0 8px}
+  .grp{margin-top:6px}
+  #switch .grp button{border:1px solid #993404;background:#fff;color:#993404;padding:6px 14px;cursor:pointer;font-size:14px}
+  #switch .grp button:first-of-type{border-radius:6px 0 0 6px}
+  #switch .grp button:last-of-type{border-radius:0 6px 6px 0;margin-left:-1px}
+  #switch .grp button.on{background:#993404;color:#fff}
+  #status{margin-top:8px;color:#666;font-size:12px}
+  #legend{bottom:28px;left:12px}
+  #legend div{display:flex;align-items:center;gap:6px;margin-top:3px}
+  #legend i{width:18px;height:12px;display:inline-block;border:1px solid #0003}
+  .maplibregl-popup-content{font-size:12px;max-width:320px}
+  .maplibregl-popup-content table{border-collapse:collapse}
+  .maplibregl-popup-content td{padding:2px 6px;border-bottom:1px solid #eee}
+  .maplibregl-popup-content td:first-child{font-weight:600;color:#555}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="switch" class="panel">
+  <h1>Stock de carbone (sol + litière)</h1>
+  <div class="grp"><button data-y="2019" class="on">2019</button><button data-y="2022">2022</button></div>
+  <div class="grp"><button data-c="muse" class="on">Classes MUSE</button><button data-c="jenks">Jenks</button></div>
+  <div id="status"></div>
+</div>
+<div id="legend" class="panel"></div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const SCHEMES = {
+  muse:  { breaks: [45, 55, 65, 75], colors: ["#ffffd4", "#fed98e", "#fe9929", "#d95f0e", "#993404"],
+           labels: ["≤ 45", "45 – 55", "55 – 65", "65 – 75", "> 75"] },
+  jenks: { breaks: [43, 68, 83], colors: ["#ffffd4", "#fed98e", "#fe9929", "#cc4c02"],
+           labels: ["30 – 43", "43 – 68", "68 – 83", "83 – 125"] }
+};
+let scheme = "muse", current = "2019";
+const loaded = {};
+
+function colorExpr(k) {
+  const sc = SCHEMES[k];
+  const step = ["step", ["to-number", ["get", "coef_tc_ha"]], sc.colors[0]];
+  sc.breaks.forEach((b, i) => step.push(b + 0.0001, sc.colors[i + 1]));
+  return ["case", ["==", ["get", "coef_tc_ha"], null], "#d9d9d9", step];
+}
+function setLegend(k) {
+  const sc = SCHEMES[k];
+  document.getElementById("legend").innerHTML = "<b>Stock (tC/ha)</b>" +
+    sc.labels.map((l, i) => `<div><i style="background:${sc.colors[i]}"></i>${l}</div>`).join("") +
+    `<div><i style="background:#d9d9d9"></i>NA</div>`;
+}
+setLegend(scheme);
+
+const map = new maplibregl.Map({
+  container: "map", center: [1.55, 43.48], zoom: 9.5,
+  style: { version: 8, sources: { osm: { type: "raster", tileSize: 256,
+    tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+    attribution: "© OpenStreetMap | OCS GE NG, ALDO / MUSE" } },
+    layers: [{ id: "osm", type: "raster", source: "osm" }] }
+});
+map.addControl(new maplibregl.NavigationControl());
+
+const status = document.getElementById("status");
+const n = (v, d) => v == null ? "–" : Number(v).toLocaleString("fr-FR", { maximumFractionDigits: d });
+
+function addYear(y) {
+  if (loaded[y]) return;
+  loaded[y] = true;
+  status.textContent = "Chargement " + y + "…";
+  map.addSource("s" + y, { type: "geojson", data: `data/stock_carbone_${y}.geojson`,
+    maxzoom: 13, tolerance: 1, buffer: 32 });
+  map.addLayer({ id: "f" + y, type: "fill", source: "s" + y,
+    layout: { visibility: "none" },
+    paint: { "fill-color": colorExpr(scheme), "fill-opacity": 0.8 } });
+  map.addLayer({ id: "l" + y, type: "line", source: "s" + y, minzoom: 13,
+    layout: { visibility: "none" }, paint: { "line-color": "#00000055", "line-width": 0.4 } });
+
+  map.on("mouseenter", "f" + y, () => map.getCanvas().style.cursor = "pointer");
+  map.on("mouseleave", "f" + y, () => map.getCanvas().style.cursor = "");
+  map.on("click", "f" + y, e => {
+    const p = e.features[0].properties;
+    const rows = [
+      ["ID OCS GE", p.id_ocsge], ["Commune", `${p.lib_com ?? "–"} (${p.insee ?? "–"})`],
+      ["Millésime", p.millesime], ["CODE_CS", p.code_cs], ["CODE_US", p.code_us],
+      ["Catégorie ALDO", p.categorie_aldo], ["Surface (ha)", n(p.surface_ha, 4)],
+      ["Stock (tC/ha)", n(p.coef_tc_ha, 1)], ["Stock polygone (tC)", n(p.stock_polygone_tc, 3)]
+    ];
+    new maplibregl.Popup().setLngLat(e.lngLat)
+      .setHTML("<table>" + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1] ?? "–"}</td></tr>`).join("") + "</table>")
+      .addTo(map);
+  });
+  const done = e => {
+    if (e.sourceId === "s" + y && map.isSourceLoaded("s" + y)) {
+      status.textContent = ""; map.off("sourcedata", done);
+    }
+  };
+  map.on("sourcedata", done);
+}
+
+function show(y) {
+  current = y;
+  addYear(y);
+  ["2019", "2022"].forEach(k => ["f", "l"].forEach(p => {
+    if (map.getLayer(p + k)) map.setLayoutProperty(p + k, "visibility", k === y ? "visible" : "none");
+  }));
+}
+
+map.on("load", () => show("2019"));
+
+document.querySelectorAll("[data-y]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-y]").forEach(x => x.classList.toggle("on", x === b));
+  show(b.dataset.y);
+});
+document.querySelectorAll("[data-c]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-c]").forEach(x => x.classList.toggle("on", x === b));
+  scheme = b.dataset.c;
+  ["2019", "2022"].forEach(y => { if (map.getLayer("f" + y)) map.setPaintProperty("f" + y, "fill-color", colorExpr(scheme)); });
+  setLegend(scheme);
+});
+</script>
+</body>
+</html>
