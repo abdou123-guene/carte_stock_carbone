@@ -18,9 +18,9 @@ const sql = (table) => `
 WITH b AS (SELECT ST_TileEnvelope($1,$2,$3) AS g),
 q AS (
   SELECT t.fid, t.id_ocsge,
-         t."stock_polygone_tC" AS stock_tc, t.insee, t.lib_com,
-         t."CODE_CS" AS code_cs, t."CODE_US" AS code_us, t."MILLESIME" AS millesime,
-         t.surface_ha, t.categorie_aldo, t."coef_tC_ha" AS coef_tc_ha,
+         t.stock_polygone_tc AS stock_tc, t.insee, t.lib_com,
+         t.code_cs, t.code_us, t.millesime,
+         t.surface_ha, t.categorie_aldo, t.coef_tc_ha,
          ST_AsMVTGeom(ST_Transform(t.${GEOM}, 3857), b.g, 4096, 64, true) AS geom
   FROM ${table} t, b
   WHERE t.${GEOM} && ST_Transform(b.g, ${SRID})
